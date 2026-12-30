@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AlphaStream Capital — Macro Scenario Engine</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --bull: #22c55e;
+      --bear: #ef4444;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    .container { max-width: 1120px; margin: 0 auto; display: grid; gap: 20px; }
+    h1 { margin: 0 0 4px; font-size: 1.6rem; }
+    .subtitle { color: var(--muted); margin: 0 0 12px; font-size: 0.95rem; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+    .field { margin-bottom: 14px; }
+    .field label { display: flex; justify-content: space-between; font-size: 0.9rem; color: var(--muted); margin-bottom: 6px; }
+    .field input { width: 100%; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+    button { width: 100%; padding: 12px; border: none; border-radius: 8px; background: var(--accent); color: #082f49; font-weight: 700; cursor: pointer; }
+    .prediction-box { display: flex; flex-direction: column; justify-content: center; align-items: center; min-height: 180px; text-align: center; }
+    .prediction-label { color: var(--muted); font-size: 0.95rem; }
+    .prediction-value { font-size: 3.2rem; font-weight: 800; margin: 8px 0; color: var(--muted); }
+    .bull { color: var(--bull) !important; }
+    .bear { color: var(--bear) !important; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+    th { color: var(--muted); }
+    .status { font-size: 0.85rem; color: var(--muted); margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div>
+      <h1>AlphaStream Capital — Macro Scenario Engine</h1>
+      <p class="subtitle">Ridge-regularized market return forecasting &amp; audit trail</p>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2 style="margin-top:0;">Scenario Inputs</h2>
+        <form id="scenario-form">
+          <div class="field"><label for="cpi_index"><span>CPI Index</span><span>~250</span></label><input id="cpi_index" type="number" step="0.01" value="250.0" required /></div>
+          <div class="field"><label for="yoy_inflation"><span>YoY Inflation (%)</span><span>~3.5</span></label><input id="yoy_inflation" type="number" step="0.01" value="3.5" required /></div>
+          <div class="field"><label for="central_bank_rate"><span>Central Bank Rate (%)</span><span>~3.85</span></label><input id="central_bank_rate" type="number" step="0.01" value="3.85" required /></div>
+          <div class="field"><label for="treasury_yield_10yr"><span>10-Yr Treasury Yield (%)</span><span>~4.35</span></label><input id="treasury_yield_10yr" type="number" step="0.01" value="4.35" required /></div>
+          <div class="field"><label for="gdp_growth"><span>GDP Growth (%)</span><span>~2.5</span></label><input id="gdp_growth" type="number" step="0.01" value="2.5" required /></div>
+          <button type="submit">Run Scenario</button>
+          <div id="status" class="status"></div>
+        </form>
+      </div>
+
+      <div style="display:grid; gap:20px;">
+        <div class="card prediction-box">
+          <div class="prediction-label">Predicted Market Return</div>
+          <div id="prediction-value" class="prediction-value">--%</div>
+          <div id="regime-label" class="prediction-label">Submit a scenario to forecast</div>
+        </div>
+        <div class="card">
+          <h2 style="margin-top:0;">Ridge Model Coefficients</h2>
+          <canvas id="coefChart" height="190"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0;">Audit Trail (Last 10 Scenarios)</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>ID</th><th>CPI</th><th>Inflation</th><th>CB Rate</th><th>10Y Yield</th><th>GDP</th><th>Pred. Return</th><th>Timestamp</th></tr>
+          </thead>
+          <tbody id="history-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "";
+    let coefChart = null;
+
+    function setPredictionDisplay(val) {
+      const el = document.getElementById("prediction-value");
+      const regime = document.getElementById("regime-label");
+      el.classList.remove("bull", "bear");
+      const num = Number(val);
+      el.textContent = `${num >= 0 ? "+" : ""}${num.toFixed(2)}%`;
+      if (num >= 0) {
+        el.classList.add("bull");
+        regime.textContent = "Bullish Regime (Positive Expected Return)";
+      } else {
+        el.classList.add("bear");
+        regime.textContent = "Bearish Regime (Negative Expected Return)";
+      }
+    }
+
+    async function loadHistory() {
+      const res = await fetch(`${API_BASE}/api/history`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const tbody = document.getElementById("history-body");
+      tbody.innerHTML = "";
+      for (const row of data.scenarios || []) {
+        const ret = Number(row.predicted_return);
+        const cls = ret >= 0 ? "bull" : "bear";
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${row.id}</td>
+          <td>${Number(row.cpi_index).toFixed(2)}</td>
+          <td>${Number(row.yoy_inflation).toFixed(2)}</td>
+          <td>${Number(row.central_bank_rate).toFixed(2)}</td>
+          <td>${Number(row.treasury_yield_10yr).toFixed(2)}</td>
+          <td>${Number(row.gdp_growth).toFixed(2)}</td>
+          <td class="${cls}"><strong>${ret >= 0 ? "+" : ""}${ret.toFixed(2)}%</strong></td>
+          <td>${row.created_at}</td>
+        `;
+        tbody.appendChild(tr);
+      }
+    }
+
+    async function loadCoefficients() {
+      const res = await fetch(`${API_BASE}/api/coefficients`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const labels = data.coefficients.map(c => c.feature);
+      const values = data.coefficients.map(c => c.coefficient);
+      const colors = values.map(v => (v >= 0 ? "#22c55e" : "#ef4444"));
+
+      const ctx = document.getElementById("coefChart").getContext("2d");
+      if (coefChart) coefChart.destroy();
+      coefChart = new Chart(ctx, {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [{
+            label: `Standardized Weight (alpha=${Number(data.alpha).toFixed(2)})`,
+            data: values,
+            backgroundColor: colors,
+          }],
+        },
+        options: {
+          responsive: true,
+          plugins: { legend: { labels: { color: "#f8fafc" } } },
+          scales: {
+            x: { ticks: { color: "#cbd5e1" }, grid: { color: "#334155" } },
+            y: { ticks: { color: "#cbd5e1" }, grid: { color: "#334155" } },
+          },
+        },
+      });
+    }
+
+    document.getElementById("scenario-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const status = document.getElementById("status");
+      status.textContent = "Running forecast...";
+      const payload = {
+        cpi_index: Number(document.getElementById("cpi_index").value),
+        yoy_inflation: Number(document.getElementById("yoy_inflation").value),
+        central_bank_rate: Number(document.getElementById("central_bank_rate").value),
+        treasury_yield_10yr: Number(document.getElementById("treasury_yield_10yr").value),
+        gdp_growth: Number(document.getElementById("gdp_growth").value),
+      };
+      try {
+        const res = await fetch(`${API_BASE}/api/forecast`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const result = await res.json();
+        setPredictionDisplay(result.predicted_market_return);
+        status.textContent = `Logged scenario #${result.id}`;
+        await loadHistory();
+      } catch (err) {
+        status.textContent = `Error: ${err.message}`;
+      }
+    });
+
+    loadHistory();
+    loadCoefficients();
+  </script>
+</body>
+</html>
